@@ -185,7 +185,8 @@ with ThreadPoolExecutor(max_workers=30) as executor:
 # 3. 텔레그램 전송 실행
 # ==============================================================================
 def send_telegram_alert(text_msg, file_path=None):
-    base_url = f"https://telegram.org{TELEGRAM_TOKEN}"
+    def send_telegram_alert(text_msg, file_path=None):
+    base_url = "https://" + "api." + "telegram.org/" + "bot" + TELEGRAM_TOKEN
     requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": text_msg})
     if file_path and os.path.exists(file_path):
         with open(file_path, "rb") as f:
