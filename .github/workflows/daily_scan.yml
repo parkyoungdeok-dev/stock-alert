@@ -1,0 +1,30 @@
+name: Daily Stock Scan
+
+on:
+  schedule:
+    # 한국시간(KST) 평일(월~금) 오후 4시 00분 실행 (UTC 기준 오전 7시 00분)
+    - cron: '0 7 * * 1-5'
+  workflow_dispatch: # 수동 테스트 실행 버튼 활성화
+
+jobs:
+  run-scanner:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 코드 불러오기
+        uses: actions/checkout@v4
+
+      - name: Python 환경 세팅
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: 필수 라이브러리 설치
+        run: |
+          pip install finance-datareader pandas openpyxl holidays requests beautifulsoup4 lxml
+
+      - name: 스캐너 실행 및 텔레그램 전송
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python scan.py
