@@ -3,6 +3,7 @@ import pandas as pd
 import holidays
 import requests
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import warnings
@@ -10,10 +11,7 @@ warnings.filterwarnings('ignore')
 
 # GitHub Secrets에서 토큰 자동 불러오기
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
-if TELEGRAM_TOKEN.startswith("bot"):
-    TELEGRAM_TOKEN = TELEGRAM_TOKEN[3:]
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-
 
 # 한국 표준시(KST) 기준 날짜 설정
 KST = timezone(timedelta(hours=9))
@@ -23,6 +21,42 @@ start_date = (now_kst - timedelta(days=230)).strftime('%Y-%m-%d')
 
 curr_year = now_kst.year
 kr_holidays = holidays.KR(years=[curr_year, curr_year + 1])
+
+# ==============================================================================
+# [기능 추가 1] 한국 증시 휴장일(주말·법정공휴일·근로자의 날·연말 휴장) 실행 스킵
+# ==============================================================================
+def is_krx_holiday(dt):
+    is_weekend = dt.weekday() >= 5
+    is_holiday = dt.date() in kr_holidays
+    is_labor_day = (dt.month == 5 and dt.day == 1)
+    is_year_end = (dt.month == 12 and dt.day == 31)
+    return is_weekend or is_holiday or is_labor_day or is_year_end
+
+if is_krx_holiday(now_kst):
+    print(f"[{end_date}] 오늘은 한국 증시 휴장일이므로 스캔 및 알림을 건너뜁니다.")
+    sys.exit(0)
+
+# ==============================================================================
+# [기능 추가 2] KRX 통합 호가단위(틱 사이즈) 자동 보정 함수 (반올림)
+# ==============================================================================
+def round_to_krx_tick(price):
+    if price <= 0:
+        return 0
+    if price < 2000:
+        tick = 1
+    elif price < 5000:
+        tick = 5
+    elif price < 20000:
+        tick = 10
+    elif price < 50000:
+        tick = 50
+    elif price < 200000:
+        tick = 100
+    elif price < 500000:
+        tick = 500
+    else:
+        tick = 1000
+    return int(round(price / tick) * tick)
 
 # ==============================================================================
 # 1. KOSPI 120일 이동평균선 자동 판별 및 시장 모드 결정
@@ -46,11 +80,7 @@ def add_trading_days(start_dt, n_days):
     added = 0
     while added < n_days:
         curr_dt += timedelta(days=1)
-        is_weekend = curr_dt.weekday() >= 5
-        is_holiday = curr_dt.date() in kr_holidays
-        is_labor_day = (curr_dt.month == 5 and curr_dt.day == 1)
-        is_year_end = (curr_dt.month == 12 and curr_dt.day == 31)
-        if not (is_weekend or is_holiday or is_labor_day or is_year_end):
+        if not is_krx_holiday(curr_dt):
             added += 1
     return curr_dt.strftime('%Y-%m-%d')
 
@@ -128,9 +158,10 @@ def scan_stock(code):
                 days_passed = (len(df) - 1) - peak_idx
 
                 if days_passed <= 9 and cl_val > 0:
-                    p_sell = int(peak_price - cl_val * 0.382)
-                    p_buy1 = int(peak_price - cl_val * 0.618)
-                    p_buy2 = int(peak_price - cl_val * 0.764)
+                    # KRX 호가단위 자동 보정 적용
+                    p_sell = round_to_krx_tick(peak_price - cl_val * 0.382)
+                    p_buy1 = round_to_krx_tick(peak_price - cl_val * 0.618)
+                    p_buy2 = round_to_krx_tick(peak_price - cl_val * 0.764)
 
                     curr_close = int(df.iloc[-1]['Close'])
                     curr_vol = int(df.iloc[-1]['Volume'])
@@ -182,7 +213,7 @@ with ThreadPoolExecutor(max_workers=30) as executor:
             all_picks.extend(res)
 
 # ==============================================================================
-# 3. 텔레그램 전송 실행
+# 3. 텔레그램 전송 실행 (기준고점 및 허용거래량 요약 포함)
 # ==============================================================================
 def send_telegram_alert(text_msg, file_path=None):
     base_url = "https://" + "api." + "telegram.org/" + "bot" + TELEGRAM_TOKEN
@@ -206,15 +237,11 @@ if all_picks:
     col_b2 = f'2차_{int(W2*100)}%(0.764)'
     
     for _, row in result_df.iterrows():
+        peak_str = f"{row['기준고점']:,}원" if isinstance(row['기준고점'], int) else row['기준고점']
+        sell_str = f"{row['목표익절(0.382)']:,}원" if isinstance(row['목표익절(0.382)'], int) else row['목표익절(0.382)']
+        b1_str = f"{row[col_b1]:,}원" if isinstance(row[col_b1], int) else row[col_b1]
+        b2_str = f"{row[col_b2]:,}원" if isinstance(row[col_b2], int) else row[col_b2]
+
         msg_lines.append(f"[{row['상태']}] {row['종목명']}({row['종목코드']})")
-        msg_lines.append(f"  현재가: {row['현재가']:,}원 | 익절: {row['목표익절(0.382)']}")
-        msg_lines.append(f"  1차타점: {row[col_b1]} | 2차타점: {row[col_b2]}")
-        msg_lines.append(f"  마감일: {row['매수마감일(9일)']}")
-        msg_lines.append("")
-        
-    excel_filename = f"상한가_스위칭_매매리스트_{end_date}.xlsx"
-    result_df.to_excel(excel_filename, index=False)
-    send_telegram_alert("\n".join(msg_lines), excel_filename)
-else:
-    msg_lines.append("오늘 조건에 해당하는 감시 대상 종목이 없습니다.")
-    send_telegram_alert("\n".join(msg_lines))
+        msg_lines.append(f"  현재가: {row['현재가']:,}원 | 기준고점: {peak_str}")
+        msg_lines.append(f"  1차({int(W1*100)}%): {b1_str} | 2차({int(W2*100)}%): {b2_str}")
