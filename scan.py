@@ -217,10 +217,14 @@ with ThreadPoolExecutor(max_workers=30) as executor:
 # ==============================================================================
 def send_telegram_alert(text_msg, file_path=None):
     base_url = "https://" + "api." + "telegram.org/" + "bot" + TELEGRAM_TOKEN
-    requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": text_msg})
+    r1 = requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": text_msg})
+    print("메시지 전송 응답:", r1.status_code, r1.text)
+    r1.raise_for_status()
     if file_path and os.path.exists(file_path):
         with open(file_path, "rb") as f:
-            requests.post(f"{base_url}/sendDocument", data={"chat_id": TELEGRAM_CHAT_ID}, files={"document": f})
+            r2 = requests.post(f"{base_url}/sendDocument", data={"chat_id": TELEGRAM_CHAT_ID}, files={"document": f})
+            r2.raise_for_status()
+
 
 msg_lines = [
     f"📊 [{end_date}] 상한가 스위칭 스캔 결과",
