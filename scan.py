@@ -9,8 +9,8 @@ import warnings
 warnings.filterwarnings('ignore')
 
 # GitHub Secrets에서 토큰 자동 불러오기
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN")
-TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
 # 한국 표준시(KST) 기준 날짜 설정
 KST = timezone(timedelta(hours=9))
