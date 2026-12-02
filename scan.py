@@ -73,10 +73,11 @@ def add_trading_days(start_dt, n_days):
             added += 1
     return curr_dt.strftime('%Y-%m-%d')
 
-df_krx = fdr.StockListing('KRX')
+df_krx = fdr.StockListing('KRX-DESC')
 df_krx = df_krx[df_krx['Code'].str.endswith('0')][['Code', 'Name']]
 name_map = dict(zip(df_krx['Code'], df_krx['Name']))
 codes = df_krx['Code'].tolist()
+
 
 def scan_stock(code):
     try:
