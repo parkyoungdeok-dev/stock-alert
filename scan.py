@@ -208,17 +208,24 @@ with ThreadPoolExecutor(max_workers=30) as executor:
             all_picks.extend(res)
 
 def send_telegram_alert(text_msg, file_path=None):
-    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+    # 토큰에 실수로 들어간 줄바꿈, 따옴표, 'bot' 접두어 자동 제거
+    clean_token = TELEGRAM_TOKEN.replace("\n", "").replace("\r", "").replace('"', '').replace("'", "").strip()
+    if clean_token.startswith("bot"):
+        clean_token = clean_token[3:]
+    clean_chat_id = TELEGRAM_CHAT_ID.replace("\n", "").replace("\r", "").replace('"', '').replace("'", "").strip()
+
+    if not clean_token or not clean_chat_id:
         print("텔레그램 토큰 또는 채팅 ID가 설정되지 않아 콘솔 출력만 진행합니다.")
         print(text_msg)
         return
-    base_url = f"https://telegram.org{TELEGRAM_TOKEN}"
-    r1 = requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": text_msg})
+
+    base_url = f"https://telegram.org{clean_token}"
+    r1 = requests.post(f"{base_url}/sendMessage", data={"chat_id": clean_chat_id, "text": text_msg})
     print("메시지 전송 응답:", r1.status_code)
     r1.raise_for_status()
     if file_path and os.path.exists(file_path):
         with open(file_path, "rb") as f:
-            r2 = requests.post(f"{base_url}/sendDocument", data={"chat_id": TELEGRAM_CHAT_ID}, files={"document": f})
+            r2 = requests.post(f"{base_url}/sendDocument", data={"chat_id": clean_chat_id}, files={"document": f})
             r2.raise_for_status()
 
 msg_lines = [
