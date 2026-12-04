@@ -31,6 +31,7 @@ if is_krx_holiday(now_kst):
     print(f"[{end_date}] 오늘은 한국 증시 휴장일이므로 스캔 및 알림을 건너뜁니다.")
     sys.exit(0)
 
+# 한국거래소(KRX) 통합 가격대별 호가 단위(Tick Size) 반영
 def round_to_krx_tick(price):
     if price <= 0:
         return 0
@@ -50,6 +51,7 @@ def round_to_krx_tick(price):
         tick = 1000
     return int(round(price / tick) * tick)
 
+# KOSPI 120일선 시장 상태 판별 (최종 확정 비율 30:70 적용)
 kospi_df = fdr.DataReader('KS11', start_date, end_date)
 kospi_df['MA120'] = kospi_df['Close'].rolling(window=120).mean()
 
@@ -58,12 +60,13 @@ latest_kospi_ma120 = kospi_df['MA120'].iloc[-1]
 is_bull_market = latest_kospi_close > latest_kospi_ma120
 
 if is_bull_market:
-    MARKET_MODE = "🔥 강세장 모드 (KOSPI 120선 위) → 1종목 집중 (50:50)"
-    W1, W2 = 0.50, 0.50
+    MARKET_MODE = "🔥 강세장 (KOSPI 120선 위) → 1종목 집중 (30:70)"
 else:
-    MARKET_MODE = "🛡️ 방어장 모드 (KOSPI 120선 아래) → 2종목 분할 (30:70)"
-    W1, W2 = 0.30, 0.70
+    MARKET_MODE = "🛡️ 방어장 (KOSPI 120선 아래) → 2종목 분산 (30:70)"
 
+W1, W2 = 0.30, 0.70
+
+# 실제 증권사 영업일(공휴일·주말·휴장일 제외) 기준 N거래일 뒤 날짜 계산
 def add_trading_days(start_dt, n_days):
     curr_dt = pd.to_datetime(start_dt)
     added = 0
@@ -78,7 +81,6 @@ df_krx = df_krx[df_krx['Code'].str.endswith('0')][['Code', 'Name']]
 name_map = dict(zip(df_krx['Code'], df_krx['Name']))
 codes = df_krx['Code'].tolist()
 
-
 def scan_stock(code):
     try:
         df = fdr.DataReader(code, start_date, end_date)
@@ -91,20 +93,23 @@ def scan_stock(code):
         df['Pct_Change'] = (df['Close'] - df['Prev_Close']) / df['Prev_Close']
         df['Ichi_120'] = (df['High'].rolling(window=120).max() + df['Low'].rolling(window=120).min()) / 2
         df['Prev_Ichi_120'] = df['Ichi_120'].shift(1)
-        df['High_60'] = df['High'].rolling(window=60).max()
+        df['High_60'] = df['High'].rolling(window=60).max().shift(1)
         df['Highest_9'] = df['High'].rolling(window=9).max()
         df['Lowest_9'] = df['Low'].rolling(window=9).min()
         df['CL'] = df['Highest_9'] - df['Lowest_9']
 
-        recent_df = df.iloc[-15:]
+        # 최근 18거래일 내 발생한 기준봉 탐색 (고점 갱신 기간 포함)
+        recent_df = df.iloc[-18:]
         cond = (
+            (recent_df['Open'] > 0) &
+            (recent_df['Prev_Close'] > 0) &
             (recent_df['Trading_Value'] >= 100_000_000_000) &
             (recent_df['Volume'] > recent_df['Prev_Volume']) &
             (recent_df['Ichi_120'] > recent_df['Prev_Ichi_120']) &
             (recent_df['Close'] > recent_df['Ichi_120']) &
             (recent_df['Close'] > recent_df['Open']) &
             (recent_df['Pct_Change'] >= 0.295) &
-            (recent_df['High'] >= recent_df['High_60'])
+            (recent_df['High'] > recent_df['High_60'])
         )
         matched = recent_df[cond]
         if matched.empty:
@@ -115,81 +120,85 @@ def scan_stock(code):
 
         for sig_date, sig_row in matched.iterrows():
             sig_idx = df.index.get_loc(sig_date)
-            sig_vol = int(sig_row['Volume'])
-            max_allow_vol = int(sig_vol * 0.50)
+            
+            # 기준봉 당일을 포함하여 고점 갱신 시마다 9거래일 유효기간 연장 추적
+            p_idx = sig_idx
+            peak_price = sig_row['High']
+            curr_idx = sig_idx + 1
+            first_buy_date = None
 
-            post_sig = df.iloc[sig_idx + 1 : min(sig_idx + 10, len(df))]
+            while curr_idx < len(df) and (curr_idx - p_idx) <= 9:
+                row = df.iloc[curr_idx]
+                cl_tmp = df.iloc[p_idx]['CL']
+                if cl_tmp <= 0:
+                    break
+                b1_tmp = round_to_krx_tick(peak_price - cl_tmp * 0.618)
 
-            if post_sig.empty:
-                results.append({
-                    '정렬순위': 2,
-                    '상태': '★오늘_신규상한가',
-                    '종목코드': code,
-                    '종목명': name_map.get(code, code),
-                    '기준봉': sig_date.strftime('%Y-%m-%d'),
-                    '현재가': int(df.iloc[-1]['Close']),
-                    '기준고점': '-',
-                    f'1차_{int(W1*100)}%(0.618)': '-',
-                    f'2차_{int(W2*100)}%(0.764)': '-',
-                    '목표익절(0.382)': '-',
-                    '매수마감일(9일)': '내일 고점형성 후 산출',
-                    '청산예정일(11일)': '-',
-                    '매수일_허용거래량': f"{max_allow_vol:,}주 이하"
-                })
-            else:
-                peak_date = post_sig['High'].idxmax()
-                peak_row = df.loc[peak_date]
-                peak_price = peak_row['High']
-                cl_val = peak_row['CL']
-                peak_idx = df.index.get_loc(peak_date)
-                days_passed = (len(df) - 1) - peak_idx
+                # 고점 경신 전에 이미 1차 매수가(0.618) 도달 시 체결 기록
+                if row['Open'] <= b1_tmp:
+                    first_buy_date = df.index[curr_idx]
+                    break
+                elif row['High'] > peak_price:
+                    peak_price = row['High']
+                    p_idx = curr_idx
+                elif row['Low'] <= b1_tmp:
+                    first_buy_date = df.index[curr_idx]
+                    break
+                curr_idx += 1
 
-                if days_passed <= 9 and cl_val > 0:
-                    p_sell = round_to_krx_tick(peak_price - cl_val * 0.382)
-                    p_buy1 = round_to_krx_tick(peak_price - cl_val * 0.618)
-                    p_buy2 = round_to_krx_tick(peak_price - cl_val * 0.764)
+            peak_date = df.index[p_idx]
+            peak_row = df.iloc[p_idx]
+            cl_val = peak_row['CL']
+            days_passed = (len(df) - 1) - p_idx
 
-                    curr_close = int(df.iloc[-1]['Close'])
-                    curr_vol = int(df.iloc[-1]['Volume'])
-                    buy_expire_date = add_trading_days(peak_date, 9)
+            # 최고점 이후 9거래일 이내 유효 종목만 출력
+            if days_passed <= 9 and cl_val > 0:
+                p_sell = round_to_krx_tick(peak_price - cl_val * 0.382)
+                p_buy1 = round_to_krx_tick(peak_price - cl_val * 0.618)
+                p_buy2 = round_to_krx_tick(peak_price - cl_val * 0.764)
 
-                    after_peak_df = df.iloc[peak_idx + 1:]
-                    touched_days = after_peak_df[after_peak_df['Low'] <= p_buy1]
+                curr_close = int(df.iloc[-1]['Close'])
+                buy_expire_date = add_trading_days(peak_date, 9)
 
-                    if not touched_days.empty:
-                        first_buy_date = touched_days.index.min()
-                        sell_due_date = f"{add_trading_days(first_buy_date, 10)} (체결기준)"
-                    else:
-                        next_biz_day = add_trading_days(latest_date, 1)
-                        sell_due_date = f"{add_trading_days(next_biz_day, 10)} (미체결·예상)"
-
+                # 상태 및 9거래일 만기 청산일 판별
+                if sig_idx == len(df) - 1:
+                    status = "★오늘_신규기준봉"
+                    sort_rank = 1
+                    next_biz_day = add_trading_days(latest_date, 1)
+                    sell_due_date = f"{add_trading_days(next_biz_day, 8)} (미체결·예상)"
+                elif first_buy_date is not None:
+                    # 1차 체결일 포함 9거래일째 청산 (체결일 + 8영업일)
+                    sell_due_date = f"{add_trading_days(first_buy_date, 8)} (체결확정)"
+                    status = f"✅1차체결완료({first_buy_date.strftime('%m/%d')})"
+                    sort_rank = 2
+                elif curr_close <= p_buy1:
+                    status = "🔥타점근접_감시필수"
+                    sort_rank = 1
+                    next_biz_day = add_trading_days(latest_date, 1)
+                    sell_due_date = f"{add_trading_days(next_biz_day, 8)} (미체결·예상)"
+                else:
                     status = f"대기중(고점후 {days_passed}일)"
                     sort_rank = 3
-                    if curr_close <= p_buy1:
-                        if curr_vol <= max_allow_vol:
-                            status = "🔥매수적격_거래량통과"
-                            sort_rank = 1
-                        else:
-                            status = "⚠️주의_거래량과다"
-                            sort_rank = 4
+                    next_biz_day = add_trading_days(latest_date, 1)
+                    sell_due_date = f"{add_trading_days(next_biz_day, 8)} (미체결·예상)"
 
-                    results.append({
-                        '정렬순위': sort_rank,
-                        '상태': status,
-                        '종목코드': code,
-                        '종목명': name_map.get(code, code),
-                        '기준봉': sig_date.strftime('%Y-%m-%d'),
-                        '현재가': curr_close,
-                        '기준고점': int(peak_price),
-                        f'1차_{int(W1*100)}%(0.618)': p_buy1,
-                        f'2차_{int(W2*100)}%(0.764)': p_buy2,
-                        '목표익절(0.382)': p_sell,
-                        '매수마감일(9일)': buy_expire_date,
-                        '청산예정일(11일)': sell_due_date,
-                        '매수일_허용거래량': f"{max_allow_vol:,}주 이하"
-                    })
+                results.append({
+                    '정렬순위': sort_rank,
+                    '상태': status,
+                    '종목코드': code,
+                    '종목명': name_map.get(code, code),
+                    '기준봉날짜': sig_date.strftime('%Y-%m-%d'),
+                    '기준고점날짜': peak_date.strftime('%Y-%m-%d'),
+                    '기준고점가격': int(peak_price),
+                    '현재가': curr_close,
+                    '1차매수_30%(0.618)': p_buy1,
+                    '2차매수_70%(0.764)': p_buy2,
+                    '목표익절(0.382)': p_sell,
+                    '매수마감일(9일)': buy_expire_date,
+                    '만기청산일(9일)': sell_due_date
+                })
         return results
-    except:
+    except Exception:
         return None
 
 all_picks = []
@@ -199,9 +208,13 @@ with ThreadPoolExecutor(max_workers=30) as executor:
             all_picks.extend(res)
 
 def send_telegram_alert(text_msg, file_path=None):
-    base_url = "https://" + "api." + "telegram.org/" + "bot" + TELEGRAM_TOKEN
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        print("텔레그램 토큰 또는 채팅 ID가 설정되지 않아 콘솔 출력만 진행합니다.")
+        print(text_msg)
+        return
+    base_url = f"https://telegram.org{TELEGRAM_TOKEN}"
     r1 = requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": text_msg})
-    print("메시지 전송 응답:", r1.status_code, r1.text)
+    print("메시지 전송 응답:", r1.status_code)
     r1.raise_for_status()
     if file_path and os.path.exists(file_path):
         with open(file_path, "rb") as f:
@@ -209,35 +222,33 @@ def send_telegram_alert(text_msg, file_path=None):
             r2.raise_for_status()
 
 msg_lines = [
-    f"📊 [{end_date}] 상한가 스위칭 스캔 결과",
+    f"📊 [{end_date}] 상한가 눌림목 스캔 (거래량무관·9일만기)",
     f"• KOSPI: {latest_kospi_close:,.2f} (120선: {latest_kospi_ma120:,.2f})",
-    f"• 전략: {MARKET_MODE}",
-    "-" * 30
+    f"• 운용: {MARKET_MODE}",
+    "-" * 32
 ]
+
+csv_path = f"krx_scan_{end_date}.csv"
 
 if all_picks:
     result_df = pd.DataFrame(all_picks)
-    result_df = result_df.sort_values(by=['정렬순위', '기준봉'], ascending=[True, False]).drop(columns=['정렬순위'])
-    
-    col_b1 = f'1차_{int(W1*100)}%(0.618)'
-    col_b2 = f'2차_{int(W2*100)}%(0.764)'
-    
-    for _, row in result_df.iterrows():
-        peak_str = f"{row['기준고점']:,}원" if isinstance(row['기준고점'], int) else row['기준고점']
-        sell_str = f"{row['목표익절(0.382)']:,}원" if isinstance(row['목표익절(0.382)'], int) else row['목표익절(0.382)']
-        b1_str = f"{row[col_b1]:,}원" if isinstance(row[col_b1], int) else row[col_b1]
-        b2_str = f"{row[col_b2]:,}원" if isinstance(row[col_b2], int) else row[col_b2]
+    result_df = result_df.sort_values(by=['정렬순위', '기준고점날짜'], ascending=[True, False]).drop(columns=['정렬순위'])
+    result_df.to_csv(csv_path, index=False, encoding='utf-8-sig')
 
-        msg_lines.append(f"[{row['상태']}] {row['종목명']}({row['종목코드']})")
-        msg_lines.append(f"  현재가: {row['현재가']:,}원 | 기준고점: {peak_str}")
-        msg_lines.append(f"  1차({int(W1*100)}%): {b1_str} | 2차({int(W2*100)}%): {b2_str}")
-        msg_lines.append(f"  익절가: {sell_str} | 허용량: {row['매수일_허용거래량']}")
-        msg_lines.append(f"  마감일: {row['매수마감일(9일)']}")
-        msg_lines.append("")
-        
-    excel_filename = f"상한가_스위칭_매매리스트_{end_date}.xlsx"
-    result_df.to_excel(excel_filename, index=False)
-    send_telegram_alert("\n".join(msg_lines), excel_filename)
+    for _, r in result_df.iterrows():
+        msg_lines.append(
+            f"[{r['상태']}] {r['종목명']}({r['종목코드']})\n"
+            f"  ├ 기준봉: {r['기준봉날짜']} | 기준고점: {r['기준고점가격']:,}원 ({r['기준고점날짜']})\n"
+            f"  ├ 1차(30%): {r['1차매수_30%(0.618)']:,}원 | 2차(70%): {r['2차매수_70%(0.764)']:,}원\n"
+            f"  ├ 목표익절: {r['목표익절(0.382)']:,}원 (현재가: {r['현재가']:,}원)\n"
+            f"  └ 매수마감: {r['매수마감일(9일)']} | 만기청산: {r['만기청산일(9일)']}"
+        )
+    final_msg = "\n".join(msg_lines)
+    # 텔레그램 단일 메시지 길이 제한(4096자) 대비 분할 전송
+    if len(final_msg) > 4000:
+        send_telegram_alert(final_msg[:4000] + "\n...(이하 CSV 참조)", csv_path)
+    else:
+        send_telegram_alert(final_msg, csv_path)
 else:
-    msg_lines.append("오늘 조건에 해당하는 감시 대상 종목이 없습니다.")
+    msg_lines.append("오늘은 조건에 부합하는 매수 감시 대상 종목이 없습니다.")
     send_telegram_alert("\n".join(msg_lines))
