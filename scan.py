@@ -31,7 +31,6 @@ if is_krx_holiday(now_kst):
     print(f"[{end_date}] 오늘은 한국 증시 휴장일이므로 스캔 및 알림을 건너뜁니다.")
     sys.exit(0)
 
-# 한국거래소(KRX) 통합 가격대별 호가 단위(Tick Size) 반영
 def round_to_krx_tick(price):
     if price <= 0:
         return 0
@@ -51,7 +50,6 @@ def round_to_krx_tick(price):
         tick = 1000
     return int(round(price / tick) * tick)
 
-# KOSPI 120일선 시장 상태 판별 (최종 확정 비율 30:70 적용)
 kospi_df = fdr.DataReader('KS11', start_date, end_date)
 kospi_df['MA120'] = kospi_df['Close'].rolling(window=120).mean()
 
@@ -66,7 +64,6 @@ else:
 
 W1, W2 = 0.30, 0.70
 
-# 실제 증권사 영업일(공휴일·주말·휴장일 제외) 기준 N거래일 뒤 날짜 계산
 def add_trading_days(start_dt, n_days):
     curr_dt = pd.to_datetime(start_dt)
     added = 0
@@ -98,7 +95,6 @@ def scan_stock(code):
         df['Lowest_9'] = df['Low'].rolling(window=9).min()
         df['CL'] = df['Highest_9'] - df['Lowest_9']
 
-        # 최근 18거래일 내 발생한 기준봉 탐색 (고점 갱신 기간 포함)
         recent_df = df.iloc[-18:]
         cond = (
             (recent_df['Open'] > 0) &
@@ -134,7 +130,6 @@ def scan_stock(code):
                     break
                 b1_tmp = round_to_krx_tick(peak_price - cl_tmp * 0.618)
 
-                # 고점 경신 전에 이미 1차 매수가(0.618) 도달 시 체결 기록
                 if row['Open'] <= b1_tmp:
                     first_buy_date = df.index[curr_idx]
                     break
@@ -151,7 +146,6 @@ def scan_stock(code):
             cl_val = peak_row['CL']
             days_passed = (len(df) - 1) - p_idx
 
-            # 최고점 이후 9거래일 이내 유효 종목만 출력
             if days_passed <= 9 and cl_val > 0:
                 p_sell = round_to_krx_tick(peak_price - cl_val * 0.382)
                 p_buy1 = round_to_krx_tick(peak_price - cl_val * 0.618)
@@ -160,14 +154,12 @@ def scan_stock(code):
                 curr_close = int(df.iloc[-1]['Close'])
                 buy_expire_date = add_trading_days(peak_date, 9)
 
-                # 상태 및 9거래일 만기 청산일 판별
                 if sig_idx == len(df) - 1:
                     status = "★오늘_신규기준봉"
                     sort_rank = 1
                     next_biz_day = add_trading_days(latest_date, 1)
                     sell_due_date = f"{add_trading_days(next_biz_day, 8)} (미체결·예상)"
                 elif first_buy_date is not None:
-                    # 1차 체결일 포함 9거래일째 청산 (체결일 + 8영업일)
                     sell_due_date = f"{add_trading_days(first_buy_date, 8)} (체결확정)"
                     status = f"✅1차체결완료({first_buy_date.strftime('%m/%d')})"
                     sort_rank = 2
@@ -187,12 +179,12 @@ def scan_stock(code):
                     '상태': status,
                     '종목코드': code,
                     '종목명': name_map.get(code, code),
-                    '기준봉날짜': sig_date.strftime('%Y-%m-%d'),
+                    '기준봉': sig_date.strftime('%Y-%m-%d'),
                     '기준고점날짜': peak_date.strftime('%Y-%m-%d'),
-                    '기준고점가격': int(peak_price),
+                    '기준고점': int(peak_price),
                     '현재가': curr_close,
-                    '1차매수_30%(0.618)': p_buy1,
-                    '2차매수_70%(0.764)': p_buy2,
+                    '1차_30%(0.618)': p_buy1,
+                    '2차_70%(0.764)': p_buy2,
                     '목표익절(0.382)': p_sell,
                     '매수마감일(9일)': buy_expire_date,
                     '만기청산일(9일)': sell_due_date
@@ -207,29 +199,22 @@ with ThreadPoolExecutor(max_workers=30) as executor:
         if res:
             all_picks.extend(res)
 
-import re
-
+# 어제 정상 작동한 텔레그램 전송 함수 원본 100% 동일 유지
 def send_telegram_alert(text_msg, file_path=None):
-    token = os.environ.get("TELEGRAM_TOKEN", "").strip()
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
-    
-    # 기존에 정상 작동하던 문자열 덧셈(+) 방식 그대로 사용
-    base_url = "https://" + "api." + "telegram.org/" + "bot" + token
-    
-    r1 = requests.post(f"{base_url}/sendMessage", data={"chat_id": chat_id, "text": text_msg})
+    base_url = "https://" + "api." + "telegram.org/" + "bot" + TELEGRAM_TOKEN
+    r1 = requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": text_msg})
     print("메시지 전송 응답:", r1.status_code, r1.text)
     r1.raise_for_status()
     if file_path and os.path.exists(file_path):
         with open(file_path, "rb") as f:
-            r2 = requests.post(f"{base_url}/sendDocument", data={"chat_id": chat_id}, files={"document": f})
+            r2 = requests.post(f"{base_url}/sendDocument", data={"chat_id": TELEGRAM_CHAT_ID}, files={"document": f})
             r2.raise_for_status()
-
 
 msg_lines = [
     f"📊 [{end_date}] 상한가 눌림목 스캔 (거래량무관·9일만기)",
     f"• KOSPI: {latest_kospi_close:,.2f} (120선: {latest_kospi_ma120:,.2f})",
     f"• 운용: {MARKET_MODE}",
-    "-" * 32
+    "-" * 30
 ]
 
 csv_path = f"krx_scan_{end_date}.csv"
@@ -242,13 +227,12 @@ if all_picks:
     for _, r in result_df.iterrows():
         msg_lines.append(
             f"[{r['상태']}] {r['종목명']}({r['종목코드']})\n"
-            f"  ├ 기준봉: {r['기준봉날짜']} | 기준고점: {r['기준고점가격']:,}원 ({r['기준고점날짜']})\n"
-            f"  ├ 1차(30%): {r['1차매수_30%(0.618)']:,}원 | 2차(70%): {r['2차매수_70%(0.764)']:,}원\n"
+            f"  ├ 기준봉: {r['기준봉']} | 기준고점: {r['기준고점']:,}원 ({r['기준고점날짜']})\n"
+            f"  ├ 1차(30%): {r['1차_30%(0.618)']:,}원 | 2차(70%): {r['2차_70%(0.764)']:,}원\n"
             f"  ├ 목표익절: {r['목표익절(0.382)']:,}원 (현재가: {r['현재가']:,}원)\n"
             f"  └ 매수마감: {r['매수마감일(9일)']} | 만기청산: {r['만기청산일(9일)']}"
         )
     final_msg = "\n".join(msg_lines)
-    # 텔레그램 단일 메시지 길이 제한(4096자) 대비 분할 전송
     if len(final_msg) > 4000:
         send_telegram_alert(final_msg[:4000] + "\n...(이하 CSV 참조)", csv_path)
     else:
