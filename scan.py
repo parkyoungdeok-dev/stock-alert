@@ -197,20 +197,28 @@ with ThreadPoolExecutor(max_workers=30) as executor:
         if res:
             all_picks.extend(res)
 
+import html
+
 def send_telegram_alert(text_msg):
     base_url = "https://" + "api." + "telegram.org/" + "bot" + TELEGRAM_TOKEN
-    # 텔레그램 메시지 길이 제한(4096자) 대비 안전 분할 전송
+    # 텔레그램 메시지 길이 제한(4096자) 대비 안전 분할 전송 (HTML 서식 적용)
     for i in range(0, len(text_msg), 4000):
         chunk = text_msg[i:i+4000]
-        r = requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": chunk})
+        r = requests.post(
+            f"{base_url}/sendMessage",
+            data={
+                "chat_id": TELEGRAM_CHAT_ID,
+                "text": chunk,
+                "parse_mode": "HTML"
+            }
+        )
         print("메시지 전송 응답:", r.status_code, r.text)
         r.raise_for_status()
 
 msg_lines = [
-    f"📊 [{end_date}] 상한가 눌림목 스캔 (거래량무관·9일만기)",
+    f"📊 <b>[{end_date}] 상한가 눌림목 스캔</b>",
     f"• KOSPI: {latest_kospi_close:,.2f} (120선: {latest_kospi_ma120:,.2f})",
-    f"• 운용: {MARKET_MODE}",
-    "-" * 30
+    f"• 운용: {html.escape(MARKET_MODE)}"
 ]
 
 if all_picks:
@@ -218,14 +226,22 @@ if all_picks:
     result_df = result_df.sort_values(by=['정렬순위', '기준고점날짜'], ascending=[True, False])
 
     for _, r in result_df.iterrows():
+        safe_name = html.escape(str(r['종목명']))
+        safe_status = html.escape(str(r['상태']))
         msg_lines.append(
-            f"[{r['상태']}] {r['종목명']}({r['종목코드']})\n"
-            f"  ├ 기준봉: {r['기준봉']} | 기준고점: {r['기준고점']:,}원 ({r['기준고점날짜']})\n"
-            f"  ├ 1차(30%): {r['1차_30%(0.618)']:,}원 | 2차(70%): {r['2차_70%(0.764)']:,}원\n"
-            f"  ├ 목표익절: {r['목표익절(0.382)']:,}원 (현재가: {r['현재가']:,}원)\n"
-            f"  └ 매수마감: {r['매수마감일(9일)']} | 만기청산: {r['만기청산일(9일)']}"
+            f"\n━━━━━━━━━━━━━━\n"
+            f"📌 <b>{safe_name}</b> (<code>{r['종목코드']}</code>)\n"
+            f"• 상태: {safe_status}\n"
+            f"• 기준봉: <code>{r['기준봉']}</code>\n"
+            f"• 기준고점: <b>{r['기준고점']:,}원</b> (<code>{r['기준고점날짜']}</code>)\n"
+            f"• 1차 매수(30%): <b>{r['1차_30%(0.618)']:,}원</b>\n"
+            f"• 2차 매수(70%): <b>{r['2차_70%(0.764)']:,}원</b>\n"
+            f"• 목표 익절: <b>{r['목표익절(0.382)']:,}원</b> (현재가 {r['현재가']:,}원)\n"
+            f"• 매수마감: <code>{r['매수마감일(9일)']}</code>\n"
+            f"• 만기청산: {r['만기청산일(9일)']}"
         )
 else:
-    msg_lines.append("오늘은 조건에 부합하는 매수 감시 대상 종목이 없습니다.")
+    msg_lines.append("\n오늘은 조건에 부합하는 매수 감시 대상 종목이 없습니다.")
 
 send_telegram_alert("\n".join(msg_lines))
+
