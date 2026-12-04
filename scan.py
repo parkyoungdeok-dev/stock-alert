@@ -207,15 +207,16 @@ with ThreadPoolExecutor(max_workers=30) as executor:
         if res:
             all_picks.extend(res)
 
+import re
+
 def send_telegram_alert(text_msg, file_path=None):
-    # 토큰에 실수로 들어간 줄바꿈, 따옴표, 'bot' 접두어 자동 제거
-    clean_token = TELEGRAM_TOKEN.replace("\n", "").replace("\r", "").replace('"', '').replace("'", "").strip()
-    if clean_token.startswith("bot"):
-        clean_token = clean_token[3:]
-    clean_chat_id = TELEGRAM_CHAT_ID.replace("\n", "").replace("\r", "").replace('"', '').replace("'", "").strip()
+    # 시크릿 값에서 텔레그램 순수 토큰 패턴(예: 123456789:ABCdef...)만 정확히 추출
+    match = re.search(r'(\d+:[A-Za-z0-9_-]+)', TELEGRAM_TOKEN)
+    clean_token = match.group(1) if match else ""
+    clean_chat_id = re.sub(r'[^0-9-]', '', TELEGRAM_CHAT_ID)
 
     if not clean_token or not clean_chat_id:
-        print("텔레그램 토큰 또는 채팅 ID가 설정되지 않아 콘솔 출력만 진행합니다.")
+        print("❌ 유효한 텔레그램 토큰 또는 채팅 ID를 찾을 수 없습니다.")
         print(text_msg)
         return
 
@@ -227,6 +228,7 @@ def send_telegram_alert(text_msg, file_path=None):
         with open(file_path, "rb") as f:
             r2 = requests.post(f"{base_url}/sendDocument", data={"chat_id": clean_chat_id}, files={"document": f})
             r2.raise_for_status()
+
 
 msg_lines = [
     f"📊 [{end_date}] 상한가 눌림목 스캔 (거래량무관·9일만기)",
