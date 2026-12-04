@@ -62,8 +62,6 @@ if is_bull_market:
 else:
     MARKET_MODE = "🛡️ 방어장 (KOSPI 120선 아래) → 2종목 분산 (30:70)"
 
-W1, W2 = 0.30, 0.70
-
 def add_trading_days(start_dt, n_days):
     curr_dt = pd.to_datetime(start_dt)
     added = 0
@@ -199,16 +197,14 @@ with ThreadPoolExecutor(max_workers=30) as executor:
         if res:
             all_picks.extend(res)
 
-# 어제 정상 작동한 텔레그램 전송 함수 원본 100% 동일 유지
-def send_telegram_alert(text_msg, file_path=None):
+def send_telegram_alert(text_msg):
     base_url = "https://" + "api." + "telegram.org/" + "bot" + TELEGRAM_TOKEN
-    r1 = requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": text_msg})
-    print("메시지 전송 응답:", r1.status_code, r1.text)
-    r1.raise_for_status()
-    if file_path and os.path.exists(file_path):
-        with open(file_path, "rb") as f:
-            r2 = requests.post(f"{base_url}/sendDocument", data={"chat_id": TELEGRAM_CHAT_ID}, files={"document": f})
-            r2.raise_for_status()
+    # 텔레그램 메시지 길이 제한(4096자) 대비 안전 분할 전송
+    for i in range(0, len(text_msg), 4000):
+        chunk = text_msg[i:i+4000]
+        r = requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": chunk})
+        print("메시지 전송 응답:", r.status_code, r.text)
+        r.raise_for_status()
 
 msg_lines = [
     f"📊 [{end_date}] 상한가 눌림목 스캔 (거래량무관·9일만기)",
@@ -217,12 +213,9 @@ msg_lines = [
     "-" * 30
 ]
 
-csv_path = f"krx_scan_{end_date}.csv"
-
 if all_picks:
     result_df = pd.DataFrame(all_picks)
-    result_df = result_df.sort_values(by=['정렬순위', '기준고점날짜'], ascending=[True, False]).drop(columns=['정렬순위'])
-    result_df.to_csv(csv_path, index=False, encoding='utf-8-sig')
+    result_df = result_df.sort_values(by=['정렬순위', '기준고점날짜'], ascending=[True, False])
 
     for _, r in result_df.iterrows():
         msg_lines.append(
@@ -232,11 +225,7 @@ if all_picks:
             f"  ├ 목표익절: {r['목표익절(0.382)']:,}원 (현재가: {r['현재가']:,}원)\n"
             f"  └ 매수마감: {r['매수마감일(9일)']} | 만기청산: {r['만기청산일(9일)']}"
         )
-    final_msg = "\n".join(msg_lines)
-    if len(final_msg) > 4000:
-        send_telegram_alert(final_msg[:4000] + "\n...(이하 CSV 참조)", csv_path)
-    else:
-        send_telegram_alert(final_msg, csv_path)
 else:
     msg_lines.append("오늘은 조건에 부합하는 매수 감시 대상 종목이 없습니다.")
-    send_telegram_alert("\n".join(msg_lines))
+
+send_telegram_alert("\n".join(msg_lines))
