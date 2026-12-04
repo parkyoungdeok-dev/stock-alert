@@ -210,23 +210,18 @@ with ThreadPoolExecutor(max_workers=30) as executor:
 import re
 
 def send_telegram_alert(text_msg, file_path=None):
-    # 시크릿 값에서 텔레그램 순수 토큰 패턴(예: 123456789:ABCdef...)만 정확히 추출
-    match = re.search(r'(\d+:[A-Za-z0-9_-]+)', TELEGRAM_TOKEN)
-    clean_token = match.group(1) if match else ""
-    clean_chat_id = re.sub(r'[^0-9-]', '', TELEGRAM_CHAT_ID)
-
-    if not clean_token or not clean_chat_id:
-        print("❌ 유효한 텔레그램 토큰 또는 채팅 ID를 찾을 수 없습니다.")
-        print(text_msg)
-        return
-
-    base_url = f"https://telegram.org{clean_token}"
-    r1 = requests.post(f"{base_url}/sendMessage", data={"chat_id": clean_chat_id, "text": text_msg})
-    print("메시지 전송 응답:", r1.status_code)
+    token = os.environ.get("TELEGRAM_TOKEN", "").strip()
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    
+    # 기존에 정상 작동하던 문자열 덧셈(+) 방식 그대로 사용
+    base_url = "https://" + "api." + "telegram.org/" + "bot" + token
+    
+    r1 = requests.post(f"{base_url}/sendMessage", data={"chat_id": chat_id, "text": text_msg})
+    print("메시지 전송 응답:", r1.status_code, r1.text)
     r1.raise_for_status()
     if file_path and os.path.exists(file_path):
         with open(file_path, "rb") as f:
-            r2 = requests.post(f"{base_url}/sendDocument", data={"chat_id": clean_chat_id}, files={"document": f})
+            r2 = requests.post(f"{base_url}/sendDocument", data={"chat_id": chat_id}, files={"document": f})
             r2.raise_for_status()
 
 
