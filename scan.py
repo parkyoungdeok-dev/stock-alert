@@ -156,7 +156,7 @@ if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
 else:
     base_url = "https://" + "api." + "telegram.org/" + "bot" + TELEGRAM_TOKEN
     for i in range(0, len(final_text), 4000):
-    r = requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": final_text[i:i+4000], "parse_mode": "HTML"}, timeout=15)
-
+        r = requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": final_text[i:i+4000], "parse_mode": "HTML"}, timeout=15)
         print("전송 결과:", r.status_code)
         r.raise_for_status()
+
