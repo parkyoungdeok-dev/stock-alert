@@ -300,7 +300,7 @@ def send_telegram_alert(text_msg):
         chunk = text_msg[i:i+4000]
         r = requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": chunk, "parse_mode": "HTML"}, timeout=15)
         print("메시지 전송 응답:", r.status_code)
-코드를 사용할 때는 주의가 필요합니다.
+
 r.raise_for_status()
 msg_lines = [
 f"📊 [{end_date}] 상한가 눌림목 스캔 (최종 확정판)",
