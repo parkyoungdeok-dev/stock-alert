@@ -18,9 +18,9 @@ kr_holidays = holidays.KR(years=[now_kst.year, now_kst.year + 1])
 def is_krx_holiday(dt):
     return (dt.weekday() >= 5) or (dt.date() in kr_holidays) or (dt.month == 5 and dt.day == 1) or (dt.month == 12 and dt.day == 31)
 
-# if is_krx_holiday(now_kst):
-   # print(f"[{end_date}] 한국 증시 휴장일이므로 종료합니다.")
-   # sys.exit(0)
+if is_krx_holiday(now_kst):
+    print(f"[{end_date}] 한국 증시 휴장일이므로 종료합니다.")
+    sys.exit(0)
 
 def round_to_krx_tick(price):
     if price <= 0: return 0
@@ -64,9 +64,9 @@ def scan_stock(code):
         df['Prev_Volume'] = df['Volume'].shift(1)
         df['Trading_Value'] = df['Close'] * df['Volume']
         df['Pct_Change'] = (df['Close'] - df['Prev_Close']) / df['Prev_Close']
-        df['Ichi_120'] = (df['High'].rolling(120).max() + df['Low'].rolling(120).min()) / 2
+        df['Ichi_120'] = (df['High'].rolling(window=120).max() + df['Low'].rolling(window=120).min()) / 2
         df['Prev_Ichi_120'] = df['Ichi_120'].shift(1)
-        df['High_60'] = df['High'].rolling(60).max().shift(1)
+        df['High_60'] = df['High'].rolling(window=60).max().shift(1)
         df['CL'] = df['High'].rolling(9).max() - df['Low'].rolling(9).min()
 
         recent = df.iloc[-25:]
@@ -121,18 +121,18 @@ def scan_stock(code):
 
                 if second_buy_idx is not None:
                     b2_dt = df.index[second_buy_idx]
-                    status, rank = f"✅2차체결({b2_dt.strftime('%m/%d')})→0.618익절전환", 1
+                    status, rank = f"✅ 2차체결({b2_dt.strftime('%m/%d')}) → 0.618 익절전환", 1
                     tp_str, due_str = f"{p_buy1:,}원 (0.618 하향적용)", f"{add_trading_days(b2_dt, 8)} (2차기준 9일만기)"
                 else:
-                    status, rank = f"✅1차체결({first_buy_date.strftime('%m/%d')})", 2
-                    tp_str, due_str = f"{p_sell_382:,}원 (0.382 / 2차시 {p_buy1:,}원)", f"{add_trading_days(first_buy_date, 8)} (1차기준 9일만기)"
-                results.append({'정렬순위': rank, '상태': status, '종목코드': code, '종목명': name_map.get(code, code), '기준봉': sig_date.strftime('%Y-%m-%d'), '거래대금': sig_row['Trading_Value'], '고점일': peak_date.strftime('%Y-%m-%d'), '고점': int(peak_price), '1차': p_buy1, '수량1': qty1, '2차': p_buy2, '수량2': qty2, '익절': tp_str, '마감': buy_expire, '만기': due_str})
+                    status, rank = f"✅ 1차체결({first_buy_date.strftime('%m/%d')})", 2
+                    tp_str, due_str = f"{p_sell_382:,}원 (2차시 {p_buy1:,}원)", f"{add_trading_days(first_buy_date, 8)} (1차기준 9일만기)"
+                results.append({'정렬순위': rank, '상태': status, '종목코드': code, '종목명': name_map.get(code, code), '기준봉': sig_date.strftime('%Y-%m-%d'), '거래대금': sig_row['Trading_Value'], '고점일': peak_date.strftime('%Y-%m-%d'), '고점': int(peak_price), '현재가': curr_close, '1차': p_buy1, '수량1': qty1, '2차': p_buy2, '수량2': qty2, '익절': tp_str, '마감': buy_expire, '만기': due_str})
 
             elif days_passed <= 9:
                 due_str = f"{add_trading_days(add_trading_days(latest_date, 1), 8)} (미체결·예상)"
-                tp_str = f"{p_sell_382:,}원 (0.382 / 2차시 {p_buy1:,}원)"
-                status, rank = ("★오늘_신규기준봉", 1) if sig_idx == len(df) - 1 else ("🔥타점근접_감시필수", 1) if curr_close <= p_buy1 else (f"대기중(고점후 {days_passed}일)", 3)
-                results.append({'정렬순위': rank, '상태': status, '종목코드': code, '종목명': name_map.get(code, code), '기준봉': sig_date.strftime('%Y-%m-%d'), '거래대금': sig_row['Trading_Value'], '고점일': peak_date.strftime('%Y-%m-%d'), '고점': int(peak_price), '1차': p_buy1, '수량1': qty1, '2차': p_buy2, '수량2': qty2, '익절': tp_str, '마감': buy_expire, '만기': due_str})
+                tp_str = f"{p_sell_382:,}원 (2차시 {p_buy1:,}원)"
+                status, rank = ("★ 오늘_신규기준봉", 1) if sig_idx == len(df) - 1 else ("🔥 타점근접_감시필수", 1) if curr_close <= p_buy1 else (f"대기중(고점후 {days_passed}일)", 3)
+                results.append({'정렬순위': rank, '상태': status, '종목코드': code, '종목명': name_map.get(code, code), '기준봉': sig_date.strftime('%Y-%m-%d'), '거래대금': sig_row['Trading_Value'], '고점일': peak_date.strftime('%Y-%m-%d'), '고점': int(peak_price), '현재가': curr_close, '1차': p_buy1, '수량1': qty1, '2차': p_buy2, '수량2': qty2, '익절': tp_str, '마감': buy_expire, '만기': due_str})
         return results
     except Exception:
         return None
@@ -142,13 +142,30 @@ with ThreadPoolExecutor(max_workers=25) as ex:
     for res in ex.map(scan_stock, codes):
         if res: all_picks.extend(res)
 
-msg = [f"📊 <b>[{end_date}] 상한가 눌림목 스캔 (최종 확정판)</b>", f"• KOSPI: {latest_kospi_close:,.2f} (120선: {latest_kospi_ma120:,.2f})", f"• 운용: {html.escape(MARKET_MODE)}", f"• 종목당 한도: <b>{int(SLOT_CAPITAL):,}원</b> (1차 {int(INVEST_1ST):,}원 / 2차 {int(INVEST_2ND):,}원)", "----------------------------------------"]
+msg = [
+    f"📊 <b>[{end_date}] 상한가 눌림목 스캔</b>",
+    f"• KOSPI: {latest_kospi_close:,.2f} (120선: {latest_kospi_ma120:,.2f})",
+    f"• 운용: {html.escape(MARKET_MODE)}",
+    f"• 한도: <b>{int(SLOT_CAPITAL):,}원</b> (1차 {int(INVEST_1ST):,}원 / 2차 {int(INVEST_2ND):,}원)"
+]
+
 if all_picks:
     df_out = pd.DataFrame(all_picks).sort_values(by=['정렬순위', '고점일', '거래대금'], ascending=[True, False, False])
     for _, r in df_out.iterrows():
-        msg.append(f"<b>{html.escape(str(r['종목명']))}</b> ({r['종목코드']}) | {html.escape(str(r['상태']))}\n  - 기준봉: {r['기준봉']} ({int(r['거래대금']//100_000_000):,}억) | 고점: {r['고점']:,}원 ({r['고점일']})\n  - 1차(0.618): <b>{r['1차']:,}원</b> ({r['수량1']:,}주)\n  - 2차(0.764): <b>{r['2차']:,}원</b> ({r['수량2']:,}주)\n  - 목표익절: <b>{html.escape(str(r['익절']))}</b>\n  - 매수마감: {r['마감']} | 만기청산: {r['만기']}")
+        msg.append(
+            f"\n━━━━━━━━━━━━━━\n"
+            f"📌 <b>{html.escape(str(r['종목명']))} ({r['종목코드']})</b>\n"
+            f"• 상태: {html.escape(str(r['상태']))}\n"
+            f"• 기준봉: {r['기준봉']} ({int(r['거래대금']//100_000_000):,}억)\n"
+            f"• 기준고점: {r['고점']:,}원 ({r['고점일']})\n"
+            f"• 1차 매수(30%): <b>{r['1차']:,}원</b> ({r['수량1']:,}주)\n"
+            f"• 2차 매수(70%): <b>{r['2차']:,}원</b> ({r['수량2']:,}주)\n"
+            f"• 목표 익절: <b>{html.escape(str(r['익절']))}</b> (현재가 {r['현재가']:,}원)\n"
+            f"• 매수마감: {r['마감']}\n"
+            f"• 만기청산: {r['만기']}"
+        )
 else:
-    msg.append("현재 조건에 해당하는 감시 대상 종목이 없습니다.")
+    msg.append("\n━━━━━━━━━━━━━━\n현재 조건에 해당하는 감시 대상 종목이 없습니다.")
 
 final_text = "\n".join(msg)
 if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
@@ -159,4 +176,3 @@ else:
         r = requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": final_text[i:i+4000], "parse_mode": "HTML"}, timeout=15)
         print("전송 결과:", r.status_code)
         r.raise_for_status()
-
