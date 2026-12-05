@@ -18,9 +18,9 @@ kr_holidays = holidays.KR(years=[now_kst.year, now_kst.year + 1])
 def is_krx_holiday(dt):
     return (dt.weekday() >= 5) or (dt.date() in kr_holidays) or (dt.month == 5 and dt.day == 1) or (dt.month == 12 and dt.day == 31)
 
-if is_krx_holiday(now_kst):
-    print(f"[{end_date}] 한국 증시 휴장일이므로 종료합니다.")
-    sys.exit(0)
+# if is_krx_holiday(now_kst):
+   # print(f"[{end_date}] 한국 증시 휴장일이므로 종료합니다.")
+   # sys.exit(0)
 
 def round_to_krx_tick(price):
     if price <= 0: return 0
