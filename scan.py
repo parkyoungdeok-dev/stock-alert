@@ -5,7 +5,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 warnings.filterwarnings('ignore')
 
-TOTAL_CAPITAL = 70_000_000
+# ==============================================================================
+# [계좌별 운용 원금 설정] 수익/손실 반영 시 각 계좌 금액만 수정하세요
+# ==============================================================================
+MIRAE_CAPITAL  = 40_000_000  # 미래에셋 계좌 원금 (4,000만 원)
+KIWOOM_CAPITAL = 30_000_000  # 키움증권 계좌 원금 (3,000만 원)
+
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
@@ -33,10 +38,15 @@ latest_kospi_close = kospi_df['Close'].iloc[-1]
 latest_kospi_ma120 = kospi_df['MA120'].iloc[-1]
 is_bull = latest_kospi_close > latest_kospi_ma120
 
-MARKET_MODE = "🔥 강세장 (KOSPI 120선 위) → 자금 100% · 1종목 집중 (30:70)" if is_bull else "🛡️ 방어장 (KOSPI 120선 아래) → 자금 100% · 2종목 분산 (종목당 50%, 30:70)"
+MARKET_MODE = "🔥 강세장 (KOSPI 120선 위) → 1종목 집중 (30:70)" if is_bull else "🛡️ 방어장 (KOSPI 120선 아래) → 2종목 분산 (30:70)"
 MAX_SLOTS = 1 if is_bull else 2
-SLOT_CAPITAL = TOTAL_CAPITAL / MAX_SLOTS
-INVEST_1ST, INVEST_2ND = SLOT_CAPITAL * 0.30, SLOT_CAPITAL * 0.70
+
+# 계좌별 종목당 배정 한도 및 1차(30%) / 2차(70%) 금액 자동 계산
+M_SLOT = MIRAE_CAPITAL / MAX_SLOTS
+M_1ST, M_2ND = M_SLOT * 0.30, M_SLOT * 0.70
+
+K_SLOT = KIWOOM_CAPITAL / MAX_SLOTS
+K_1ST, K_2ND = K_SLOT * 0.30, K_SLOT * 0.70
 
 def add_trading_days(start_dt, n_days):
     curr_dt = pd.to_datetime(start_dt)
@@ -100,7 +110,10 @@ def scan_stock(code):
             p_buy2 = round_to_krx_tick(peak_price - cl_val * 0.764)
             if p_buy1 <= 0 or p_buy2 <= 0: continue
 
-            qty1, qty2 = int(INVEST_1ST // p_buy1), int(INVEST_2ND // p_buy2)
+            # 미래에셋 / 키움 각각 주문 주수 계산
+            m_q1, m_q2 = int(M_1ST // p_buy1), int(M_2ND // p_buy2)
+            k_q1, k_q2 = int(K_1ST // p_buy1), int(K_2ND // p_buy2)
+
             curr_close, buy_expire = int(df.iloc[-1]['Close']), add_trading_days(peak_date, 9)
 
             if first_buy_idx is not None:
@@ -126,13 +139,13 @@ def scan_stock(code):
                 else:
                     status, rank = f"✅ 1차체결({first_buy_date.strftime('%m/%d')})", 2
                     tp_str, due_str = f"{p_sell_382:,}원 (2차시 {p_buy1:,}원)", f"{add_trading_days(first_buy_date, 8)} (1차기준 9일만기)"
-                results.append({'정렬순위': rank, '상태': status, '종목코드': code, '종목명': name_map.get(code, code), '기준봉': sig_date.strftime('%Y-%m-%d'), '거래대금': sig_row['Trading_Value'], '고점일': peak_date.strftime('%Y-%m-%d'), '고점': int(peak_price), '현재가': curr_close, '1차': p_buy1, '수량1': qty1, '2차': p_buy2, '수량2': qty2, '익절': tp_str, '마감': buy_expire, '만기': due_str})
+                results.append({'정렬순위': rank, '상태': status, '종목코드': code, '종목명': name_map.get(code, code), '기준봉': sig_date.strftime('%Y-%m-%d'), '거래대금': sig_row['Trading_Value'], '고점일': peak_date.strftime('%Y-%m-%d'), '고점': int(peak_price), '현재가': curr_close, '1차': p_buy1, '2차': p_buy2, 'm_q1': m_q1, 'm_q2': m_q2, 'k_q1': k_q1, 'k_q2': k_q2, '익절': tp_str, '마감': buy_expire, '만기': due_str})
 
             elif days_passed <= 9:
                 due_str = f"{add_trading_days(add_trading_days(latest_date, 1), 8)} (미체결·예상)"
                 tp_str = f"{p_sell_382:,}원 (2차시 {p_buy1:,}원)"
                 status, rank = ("★ 오늘_신규기준봉", 1) if sig_idx == len(df) - 1 else ("🔥 타점근접_감시필수", 1) if curr_close <= p_buy1 else (f"대기중(고점후 {days_passed}일)", 3)
-                results.append({'정렬순위': rank, '상태': status, '종목코드': code, '종목명': name_map.get(code, code), '기준봉': sig_date.strftime('%Y-%m-%d'), '거래대금': sig_row['Trading_Value'], '고점일': peak_date.strftime('%Y-%m-%d'), '고점': int(peak_price), '현재가': curr_close, '1차': p_buy1, '수량1': qty1, '2차': p_buy2, '수량2': qty2, '익절': tp_str, '마감': buy_expire, '만기': due_str})
+                results.append({'정렬순위': rank, '상태': status, '종목코드': code, '종목명': name_map.get(code, code), '기준봉': sig_date.strftime('%Y-%m-%d'), '거래대금': sig_row['Trading_Value'], '고점일': peak_date.strftime('%Y-%m-%d'), '고점': int(peak_price), '현재가': curr_close, '1차': p_buy1, '2차': p_buy2, 'm_q1': m_q1, 'm_q2': m_q2, 'k_q1': k_q1, 'k_q2': k_q2, '익절': tp_str, '마감': buy_expire, '만기': due_str})
         return results
     except Exception:
         return None
@@ -146,7 +159,8 @@ msg = [
     f"📊 <b>[{end_date}] 상한가 눌림목 스캔</b>",
     f"• KOSPI: {latest_kospi_close:,.2f} (120선: {latest_kospi_ma120:,.2f})",
     f"• 운용: {html.escape(MARKET_MODE)}",
-    f"• 한도: <b>{int(SLOT_CAPITAL):,}원</b> (1차 {int(INVEST_1ST):,}원 / 2차 {int(INVEST_2ND):,}원)"
+    f"• [미래] 종목당 <b>{int(M_SLOT//10_000):,}만</b> (1차 {int(M_1ST//10_000):,}만 / 2차 {int(M_2ND//10_000):,}만)",
+    f"• [키움] 종목당 <b>{int(K_SLOT//10_000):,}만</b> (1차 {int(K_1ST//10_000):,}만 / 2차 {int(K_2ND//10_000):,}만)"
 ]
 
 if all_picks:
@@ -156,13 +170,11 @@ if all_picks:
             f"\n━━━━━━━━━━━━━━\n"
             f"📌 <b>{html.escape(str(r['종목명']))} ({r['종목코드']})</b>\n"
             f"• 상태: {html.escape(str(r['상태']))}\n"
-            f"• 기준봉: {r['기준봉']} ({int(r['거래대금']//100_000_000):,}억)\n"
-            f"• 기준고점: {r['고점']:,}원 ({r['고점일']})\n"
-            f"• 1차 매수(30%): <b>{r['1차']:,}원</b> ({r['수량1']:,}주)\n"
-            f"• 2차 매수(70%): <b>{r['2차']:,}원</b> ({r['수량2']:,}주)\n"
+            f"• 기준봉: {r['기준봉']} ({int(r['거래대금']//100_000_000):,}억) | 고점: {r['고점']:,}원 ({r['고점일']})\n"
+            f"• [미래] 1차(<b>{r['1차']:,}원</b>): <b>{r['m_q1']:,}주</b> | 2차(<b>{r['2차']:,}원</b>): <b>{r['m_q2']:,}주</b>\n"
+            f"• [키움] 1차(<b>{r['1차']:,}원</b>): <b>{r['k_q1']:,}주</b> | 2차(<b>{r['2차']:,}원</b>): <b>{r['k_q2']:,}주</b>\n"
             f"• 목표 익절: <b>{html.escape(str(r['익절']))}</b> (현재가 {r['현재가']:,}원)\n"
-            f"• 매수마감: {r['마감']}\n"
-            f"• 만기청산: {r['만기']}"
+            f"• 매수마감: {r['마감']} | 만기청산: {r['만기']}"
         )
 else:
     msg.append("\n━━━━━━━━━━━━━━\n현재 조건에 해당하는 감시 대상 종목이 없습니다.")
@@ -175,4 +187,3 @@ else:
     for i in range(0, len(final_text), 4000):
         r = requests.post(f"{base_url}/sendMessage", data={"chat_id": TELEGRAM_CHAT_ID, "text": final_text[i:i+4000], "parse_mode": "HTML"}, timeout=15)
         print("전송 결과:", r.status_code)
-        r.raise_for_status()
